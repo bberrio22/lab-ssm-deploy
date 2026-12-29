@@ -24,7 +24,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     # El entorno forma parte del token y la confianza del rol exige "lab".
-    environment: lab
+    environment: otro
     steps:
       - uses: actions/checkout@v7.0.1
 
