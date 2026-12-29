@@ -1,0 +1,58 @@
+# Workflow de PRUEBA. Se copia al repositorio de laboratorio, en
+# .github/workflows/lab-deploy-ssm.yml. No va en el repositorio de MINSA.
+name: Lab deploy SSM
+
+on:
+  workflow_dispatch:
+    inputs:
+      negativa:
+        description: "Además, comprobar que el rol NO puede ejecutar comandos arbitrarios"
+        type: boolean
+        default: false
+
+# "id-token: write" permite pedirle a GitHub el token OIDC. Sin esto no hay
+# credenciales de AWS. "contents: read" es para bajar el repositorio.
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: lab-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # El entorno forma parte del token y la confianza del rol exige "lab".
+    environment: lab
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: lab-deploy-${{ github.run_id }}
+
+      - name: Con qué identidad estoy entrando
+        run: aws sts get-caller-identity --query Arn --output text
+
+      - name: Desplegar con Systems Manager
+        env:
+          INSTANCE_ID: ${{ vars.INSTANCE_ID }}
+        run: bash ssm-run.sh lab-deploy "$INSTANCE_ID" 600
+
+      - name: Prueba negativa (esto DEBE ser denegado)
+        if: ${{ inputs.negativa }}
+        env:
+          INSTANCE_ID: ${{ vars.INSTANCE_ID }}
+        run: |
+          if aws ssm send-command --document-name AWS-RunShellScript \
+               --instance-ids "$INSTANCE_ID" \
+               --parameters 'commands=["id"]' > /dev/null 2> error.txt; then
+            echo "ERROR: el rol pudo ejecutar un comando arbitrario"
+            exit 1
+          fi
+          cat error.txt
+          grep -q AccessDenied error.txt
+          echo "OK: el rol no puede ejecutar comandos arbitrarios"
